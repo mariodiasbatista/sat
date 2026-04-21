@@ -1,0 +1,8 @@
+# Agent 1: market data
+yfinance>=0.2.40
+
+# Telegram bot
+requests>=2.31.0
+
+# Tests
+pytest>=8.0

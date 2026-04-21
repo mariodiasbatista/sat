@@ -1,0 +1,53 @@
+{
+  "$schema": "./config.schema.json",
+  "project": "fvg-orb-agents",
+  "version": "0.1.0",
+
+  "openclaw": {
+    "bindings": [
+      {
+        "agent": "agent1-data-retriever",
+        "soul": "agents/agent1-data-retriever/SOUL.md",
+        "peers": "agents/agent1-data-retriever/AGENTS.md",
+        "tools": ["agents/agent1-data-retriever/tools/fetch_candle_data.py"],
+        "schedule": { "type": "interval", "seconds": 60, "session_only": true }
+      },
+      {
+        "agent": "agent2-analyst",
+        "soul": "agents/agent2-analyst/SOUL.md",
+        "peers": "agents/agent2-analyst/AGENTS.md",
+        "tools": ["agents/agent2-analyst/tools/strategy2_checker.py"],
+        "schedule": { "type": "interval", "seconds": 30, "session_only": true }
+      },
+      {
+        "agent": "agent3-investor",
+        "soul": "agents/agent3-investor/SOUL.md",
+        "peers": "agents/agent3-investor/AGENTS.md",
+        "tools": ["agents/agent3-investor/tools/trade_simulator.py"],
+        "schedule": { "type": "interval", "seconds": 30, "session_only": false }
+      }
+    ],
+    "shared_state": {
+      "type": "sqlite",
+      "path": "trading.db",
+      "tables": ["candles", "signals", "trades", "stats", "agent_events", "telegram_cursor"]
+    }
+  },
+
+  "telegram": {
+    "bot_token_env": "TELEGRAM_BOT_TOKEN",
+    "chat_id_env": "TELEGRAM_CHAT_ID",
+    "entrypoint": "telegram/bot.py",
+    "events": ["agent1_error", "agent2_signal", "agent3_trade_closed"]
+  },
+
+  "mcp": {
+    "servers": {
+      "github": {
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-github"],
+        "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}" }
+      }
+    }
+  }
+}
