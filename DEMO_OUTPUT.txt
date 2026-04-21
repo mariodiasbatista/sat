@@ -1,0 +1,59 @@
+======================================================================================
+  ⚠️  DEMO WITH SYNTHETIC DATA — NOT FOR TRADING DECISIONS  ⚠️
+======================================================================================
+  Reading pre-seeded DB: synthetic_demo.db
+  Symbols: SPY, QQQ, IWM, DIA, XLF, XLK, AAPL, MSFT, NVDA, GOOGL, META, TSLA
+
+  SPY    fvg_orb_15m   trades=  6  W/L=4/2  totalR=+6.00
+  SPY    fvg_orb_5m    trades=  4  W/L=2/2  totalR=+2.00
+  QQQ    fvg_orb_15m   trades= 17  W/L=7/10  totalR=+4.00
+  QQQ    fvg_orb_5m    trades= 17  W/L=6/11  totalR=+1.00
+  IWM    fvg_orb_15m   trades= 14  W/L=8/6  totalR=+10.00
+  IWM    fvg_orb_5m    trades= 14  W/L=4/10  totalR=-2.00
+  DIA    fvg_orb_15m   trades= 10  W/L=4/6  totalR=+2.00
+  DIA    fvg_orb_5m    trades=  9  W/L=2/7  totalR=-3.00
+  XLF    fvg_orb_15m   trades= 17  W/L=8/9  totalR=+7.00
+  XLF    fvg_orb_5m    trades= 19  W/L=7/12  totalR=+2.00
+  XLK    fvg_orb_15m   trades= 17  W/L=3/14  totalR=-8.00
+  XLK    fvg_orb_5m    trades= 17  W/L=7/10  totalR=+4.00
+  AAPL   fvg_orb_15m   trades= 14  W/L=3/11  totalR=-5.00
+  AAPL   fvg_orb_5m    trades= 14  W/L=3/11  totalR=-5.00
+  MSFT   fvg_orb_15m   trades= 14  W/L=9/5  totalR=+13.00
+  MSFT   fvg_orb_5m    trades= 17  W/L=8/9  totalR=+7.00
+  NVDA   fvg_orb_15m   trades= 13  W/L=6/7  totalR=+5.00
+  NVDA   fvg_orb_5m    trades= 13  W/L=5/8  totalR=+2.00
+  GOOGL  fvg_orb_15m   trades= 16  W/L=3/13  totalR=-7.00
+  GOOGL  fvg_orb_5m    trades= 17  W/L=5/12  totalR=-2.00
+  META   fvg_orb_15m   trades= 18  W/L=5/13  totalR=-3.00
+  META   fvg_orb_5m    trades= 19  W/L=5/14  totalR=-4.00
+  TSLA   fvg_orb_15m   trades= 15  W/L=5/10  totalR=+0.00
+  TSLA   fvg_orb_5m    trades= 15  W/L=9/6  totalR=+12.00
+
+======================================================================================
+  LEADERBOARD — fvg_orb_15m   (min trades: 3, showing top 5)
+======================================================================================
+  rank  symbol    sessions  trades     W/L   win%    totalR     avgR   maxDD%
+--------------------------------------------------------------------------------------
+  1     MSFT            21      14   9/5    64.3%    +13.00   +0.929    2.97%
+  2     IWM             21      14   8/6    57.1%    +10.00   +0.714    2.97%
+  3     XLF             21      17   8/9    47.1%     +7.00   +0.412    2.97%
+  4     SPY             21       6   4/2    66.7%     +6.00   +1.000    1.00%
+  5     NVDA            21      13   6/7    46.2%     +5.00   +0.385    2.97%
+
+
+======================================================================================
+  LEADERBOARD — fvg_orb_5m   (min trades: 3, showing top 5)
+======================================================================================
+  rank  symbol    sessions  trades     W/L   win%    totalR     avgR   maxDD%
+--------------------------------------------------------------------------------------
+  1     TSLA            21      15   9/6    60.0%    +12.00   +0.800    1.99%
+  2     MSFT            21      17   8/9    47.1%     +7.00   +0.412    5.88%
+  3     XLK             21      17   7/10   41.2%     +4.00   +0.235    6.79%
+  4     SPY             21       4   2/2    50.0%     +2.00   +0.500    1.99%
+  5     XLF             21      19   7/12   36.8%     +2.00   +0.105    2.97%
+
+
+======================================================================================
+  END OF DEMO — remember these numbers came from synthetic candles.
+  Run `python backtest/rank_universe.py` for real yfinance data.
+======================================================================================

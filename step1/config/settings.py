@@ -51,10 +51,20 @@ def session_end_utc(reference: datetime) -> datetime:
     return (local_dt - timedelta(hours=EXCHANGE_UTC_OFFSET_HOURS)).replace(tzinfo=timezone.utc)
 
 
+# ------------------------------ Strategy selection ------------------------------
+
+# Which strategy the live analyst emits signals under. The backtester runs ALL
+# registered strategies regardless of this setting.
+# Valid values: "fvg_orb_15m" (original), "fvg_orb_5m" (video variant).
+ACTIVE_STRATEGY = os.getenv("TRADING_ACTIVE_STRATEGY", "fvg_orb_5m")
+
+
 # ------------------------------ Strategy params ------------------------------
 
 # Opening range = first N minutes of the session (must be a multiple of 5).
-OPENING_RANGE_MINUTES = 15
+# NOTE: kept for backwards compatibility / display only. The strategy classes
+# own their own OR window now (1 candle for fvg_orb_5m, 3 candles for fvg_orb_15m).
+OPENING_RANGE_MINUTES = 5 if ACTIVE_STRATEGY == "fvg_orb_5m" else 15
 
 # How long after ORB confirmation we keep looking for an FVG, in minutes.
 FVG_WINDOW_MINUTES = 60

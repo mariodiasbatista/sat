@@ -27,18 +27,62 @@ Three independent agents share a single SQLite database. No direct calls, no que
 | 3 Investor | `signals`, `candles` | `trades`, `stats` |
 | Telegram bot | all | `telegram_cursor` |
 
-## Strategy: FVG + ORB
+## Two strategies, one toggle
 
-1. **Opening Range** = first 15 minutes of the session (three 5-min candles). Gives `OR_High` and `OR_Low`.
-2. **Breakout** = the first 5-min candle that *closes* beyond `OR_High` (long bias) or below `OR_Low` (short bias).
-3. **FVG** on 1-min candles after breakout, matching direction:
-   - Bullish: `C1.high < C3.low` → gap zone `[C1.high, C3.low]`
-   - Bearish: `C1.low > C3.high` → gap zone `[C3.high, C1.low]`
-4. **Entry** = when price retraces to touch the FVG zone (at zone edge).
-5. **Stop Loss** = opposite side of the FVG zone.
-6. **Take Profit** = 2× SL distance (2R).
-7. **Risk** = 1% of simulated equity.
-8. **One signal per session, max.**
+Two FVG + ORB variants are implemented. They live as **separate hermetic modules** in `agents/agent2-analyst/tools/strategies/` — no strategy imports another, and at runtime exactly one is active. Never mixed.
+
+| Variant | OR window | Source |
+|---|---|---|
+| `fvg_orb_5m` | first 5-min candle alone (09:30–09:35) | The instructional video |
+| `fvg_orb_15m` | first three 5-min candles (09:30–09:45) | Conventional ORB |
+
+Pick with an env var (or leave the default):
+
+```bash
+export TRADING_ACTIVE_STRATEGY=fvg_orb_5m    # default — the video's logic
+# or
+export TRADING_ACTIVE_STRATEGY=fvg_orb_15m   # conventional
+```
+
+Both share everything downstream of the OR window:
+1. **Breakout** = first 5-min candle that *closes* beyond the OR (long or short).
+2. **FVG** on 1-min, classical 3-candle definition, matching direction.
+3. **Entry** at the near FVG-zone edge on retracement.
+4. **Stop Loss** at the far zone edge.
+5. **Take Profit** at `RR_MULTIPLE` × risk (default 2R).
+6. **Risk** = 1% of simulated equity per trade.
+7. **One signal per session per variant**, enforced by `UNIQUE(session_date, symbol, strategy)`.
+
+## Which variant is more profitable? Don't guess — backtest
+
+`backtest/run.py` replays every registered strategy against whatever candle history you have in the DB and prints a head-to-head comparison. It doesn't touch the live `signals`/`trades` tables, so it's safe to run alongside live agents.
+
+```bash
+# Compare all variants on all available history for the configured symbol
+python backtest/run.py
+
+# Narrow by date range
+python backtest/run.py --from 2026-03-01 --to 2026-04-15
+
+# Just one strategy
+python backtest/run.py --only fvg_orb_5m
+```
+
+Sample output:
+```
+BACKTEST COMPARISON
+metric                fvg_orb_15m       fvg_orb_5m
+Trades                8                 14
+Wins / Losses         5 / 3             9 / 5
+Win rate              62.5%             64.3%
+Total R               +7.00R            +13.00R
+Final equity ($)      $10,725.43        $11,389.12
+Max drawdown          2.11%             3.47%
+
+On this data set: 'fvg_orb_5m' ends with the highest equity (+$663.69, +6.64% of initial vs the worst).
+```
+
+**Honesty caveat**: a handful of historical sessions is not enough to declare a winner with statistical confidence. Run it on as much data as you can gather, including losing weeks, before trusting the verdict. The tool measures, it doesn't guarantee.
 
 ## Quickstart
 

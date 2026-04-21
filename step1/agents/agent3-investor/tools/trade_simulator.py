@@ -5,12 +5,13 @@ Agent 3 (Investor) tool.
 
 Two-phase resolution:
   1. Claim a pending signal → mark consumed + insert an OPEN trade row
-     (outcome=NULL). This is atomic and idempotent.
+     (outcome=NULL). Atomic and idempotent.
   2. For every open trade, walk forward through 1-min candles and resolve
      it if SL / TP / session-end is reached.
 
-A trade is never lost between restarts — any open trade row is retried on
-every cycle.
+Per-strategy bookkeeping: every trade and stats row is keyed by the signal's
+`strategy` field. Multiple strategies maintain independent equity curves so
+they can be compared head-to-head without interfering with each other.
 
 Usage:
     python trade_simulator.py             # single pass
@@ -43,6 +44,7 @@ CREATE TABLE IF NOT EXISTS trades (
     signal_id       INTEGER NOT NULL UNIQUE,
     session_date    TEXT NOT NULL,
     symbol          TEXT NOT NULL,
+    strategy        TEXT NOT NULL DEFAULT '',
     direction       TEXT NOT NULL,
     entry           REAL NOT NULL,
     sl              REAL NOT NULL,
@@ -58,17 +60,18 @@ CREATE TABLE IF NOT EXISTS trades (
     equity_after    REAL
 );
 
+-- One row per strategy. Each strategy has its own equity curve.
 CREATE TABLE IF NOT EXISTS stats (
-    id              INTEGER PRIMARY KEY CHECK (id = 1),
-    total_trades    INTEGER NOT NULL,
-    wins            INTEGER NOT NULL,
-    losses          INTEGER NOT NULL,
-    win_rate        REAL    NOT NULL,
-    total_r         REAL    NOT NULL,
-    avg_r           REAL    NOT NULL,
+    strategy        TEXT PRIMARY KEY,
+    total_trades    INTEGER NOT NULL DEFAULT 0,
+    wins            INTEGER NOT NULL DEFAULT 0,
+    losses          INTEGER NOT NULL DEFAULT 0,
+    win_rate        REAL    NOT NULL DEFAULT 0,
+    total_r         REAL    NOT NULL DEFAULT 0,
+    avg_r           REAL    NOT NULL DEFAULT 0,
     equity          REAL    NOT NULL,
     peak_equity     REAL    NOT NULL,
-    max_drawdown    REAL    NOT NULL,
+    max_drawdown    REAL    NOT NULL DEFAULT 0,
     updated_utc     TEXT    NOT NULL
 );
 """
@@ -80,20 +83,26 @@ def _db() -> sqlite3.Connection:
     conn = sqlite3.connect(settings.DB_PATH)
     conn.executescript(TRADES_SCHEMA)
     conn.row_factory = sqlite3.Row
-    conn.execute(
-        """INSERT OR IGNORE INTO stats
-           (id, total_trades, wins, losses, win_rate, total_r, avg_r,
-            equity, peak_equity, max_drawdown, updated_utc)
-           VALUES (1, 0, 0, 0, 0, 0, 0, ?, ?, 0, ?)""",
-        (settings.INITIAL_EQUITY, settings.INITIAL_EQUITY,
-         datetime.now(timezone.utc).isoformat()),
-    )
-    conn.commit()
+    # Live migration for older DBs missing the strategy column on trades
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(trades)").fetchall()]
+    if "strategy" not in cols:
+        conn.execute("ALTER TABLE trades ADD COLUMN strategy TEXT NOT NULL DEFAULT ''")
+        conn.commit()
     return conn
 
 
-def _current_equity(conn: sqlite3.Connection) -> float:
-    return conn.execute("SELECT equity FROM stats WHERE id = 1").fetchone()["equity"]
+def _ensure_stats_row(conn: sqlite3.Connection, strategy: str) -> None:
+    conn.execute(
+        """INSERT OR IGNORE INTO stats (strategy, equity, peak_equity, updated_utc)
+           VALUES (?, ?, ?, ?)""",
+        (strategy, settings.INITIAL_EQUITY, settings.INITIAL_EQUITY,
+         datetime.now(timezone.utc).isoformat()),
+    )
+
+
+def _current_equity(conn: sqlite3.Connection, strategy: str) -> float:
+    row = conn.execute("SELECT equity FROM stats WHERE strategy = ?", (strategy,)).fetchone()
+    return row["equity"] if row else settings.INITIAL_EQUITY
 
 
 # ------------------------------ Phase 1: open ------------------------------
@@ -108,7 +117,9 @@ def _claim_pending_signal(conn: sqlite3.Connection) -> Optional[sqlite3.Row]:
         conn.execute("COMMIT")
         return None
 
-    equity = _current_equity(conn)
+    strategy = sig["strategy"] or "unknown"
+    _ensure_stats_row(conn, strategy)
+    equity = _current_equity(conn, strategy)
     risk_cash = equity * settings.RISK_PER_TRADE
     risk_px = abs(sig["entry"] - sig["sl"])
     units = risk_cash / risk_px if risk_px > 0 else 0.0
@@ -116,23 +127,23 @@ def _claim_pending_signal(conn: sqlite3.Connection) -> Optional[sqlite3.Row]:
     conn.execute(
         """
         INSERT INTO trades
-          (signal_id, session_date, symbol, direction, entry, sl, tp,
+          (signal_id, session_date, symbol, strategy, direction, entry, sl, tp,
            units, entry_ts_utc)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (sig["id"], sig["session_date"], sig["symbol"], sig["direction"],
+        (sig["id"], sig["session_date"], sig["symbol"], strategy, sig["direction"],
          sig["entry"], sig["sl"], sig["tp"], units, sig["ts_emitted_utc"]),
     )
     conn.execute("UPDATE signals SET status = 'consumed' WHERE id = ?", (sig["id"],))
     conn.execute("COMMIT")
-    log.info("Opened trade for signal %d (%s units=%.4f).", sig["id"], sig["direction"], units)
+    log.info("Opened trade for signal %d [%s] (%s units=%.4f).",
+             sig["id"], strategy, sig["direction"], units)
     return sig
 
 
 # ------------------------------ Phase 2: resolve ------------------------------
 
 def _try_resolve_trade(conn: sqlite3.Connection, trade: sqlite3.Row) -> bool:
-    """Try to resolve an open trade. Returns True if closed."""
     rows = conn.execute(
         """
         SELECT timestamp_utc, high, low, close FROM candles
@@ -145,10 +156,10 @@ def _try_resolve_trade(conn: sqlite3.Connection, trade: sqlite3.Row) -> bool:
         return False
 
     direction = trade["direction"]
-    entry, sl, tp = trade["entry"], trade["sl"], trade["tp"]
+    sl, tp = trade["sl"], trade["tp"]
     session_end = settings.session_end_utc(datetime.fromisoformat(trade["entry_ts_utc"]))
 
-    resolution: Optional[tuple[float, str, str]] = None  # (exit_px, outcome, exit_ts)
+    resolution: Optional[tuple[float, str, str]] = None
 
     for r in rows:
         ts = datetime.fromisoformat(r["timestamp_utc"])
@@ -159,16 +170,12 @@ def _try_resolve_trade(conn: sqlite3.Connection, trade: sqlite3.Row) -> bool:
         else:
             sl_hit, tp_hit = high >= sl, low <= tp
 
-        # Conservative SL-first tiebreaker
-        if sl_hit:
-            resolution = (sl, "sl", r["timestamp_utc"])
-            break
+        if sl_hit:   # conservative SL-first tiebreaker
+            resolution = (sl, "sl", r["timestamp_utc"]); break
         if tp_hit:
-            resolution = (tp, "tp", r["timestamp_utc"])
-            break
+            resolution = (tp, "tp", r["timestamp_utc"]); break
         if ts >= session_end:
-            resolution = (close, "time_stop", r["timestamp_utc"])
-            break
+            resolution = (close, "time_stop", r["timestamp_utc"]); break
 
     if resolution is None:
         return False
@@ -185,7 +192,9 @@ def _close_trade(
     exit_ts: str,
     outcome: str,
 ) -> None:
-    equity = _current_equity(conn)
+    strategy = trade["strategy"] or "unknown"
+    _ensure_stats_row(conn, strategy)
+    equity = _current_equity(conn, strategy)
     risk_cash = equity * settings.RISK_PER_TRADE
 
     if trade["direction"] == "LONG":
@@ -200,15 +209,14 @@ def _close_trade(
     new_equity = equity + pnl_cash
 
     conn.execute(
-        """
-        UPDATE trades
-           SET exit_price = ?, exit_ts_utc = ?, pnl_cash = ?, pnl_r = ?,
-               outcome = ?, duration_min = ?, equity_after = ?
-         WHERE id = ?
-        """,
+        """UPDATE trades
+              SET exit_price=?, exit_ts_utc=?, pnl_cash=?, pnl_r=?,
+                  outcome=?, duration_min=?, equity_after=?
+            WHERE id=?""",
         (exit_px, exit_ts, pnl_cash, pnl_r, outcome, duration_min, new_equity, trade["id"]),
     )
 
+    # Per-strategy aggregate
     agg = conn.execute(
         """
         SELECT
@@ -217,37 +225,36 @@ def _close_trade(
           SUM(CASE WHEN pnl_r <= 0 THEN 1 ELSE 0 END)  AS losses,
           COALESCE(SUM(pnl_r), 0)                      AS total_r,
           COALESCE(AVG(pnl_r), 0)                      AS avg_r
-        FROM trades WHERE outcome IS NOT NULL
-        """
+        FROM trades WHERE outcome IS NOT NULL AND strategy = ?
+        """,
+        (strategy,),
     ).fetchone()
 
-    prev = conn.execute("SELECT peak_equity, max_drawdown FROM stats WHERE id = 1").fetchone()
+    prev = conn.execute(
+        "SELECT peak_equity, max_drawdown FROM stats WHERE strategy = ?",
+        (strategy,),
+    ).fetchone()
     peak = max(prev["peak_equity"], new_equity)
     dd = max(prev["max_drawdown"], (peak - new_equity) / peak if peak > 0 else 0.0)
 
     conn.execute(
-        """
-        UPDATE stats SET
-          total_trades = ?, wins = ?, losses = ?,
-          win_rate = ?, total_r = ?, avg_r = ?,
-          equity = ?, peak_equity = ?, max_drawdown = ?, updated_utc = ?
-        WHERE id = 1
-        """,
+        """UPDATE stats SET
+             total_trades=?, wins=?, losses=?, win_rate=?,
+             total_r=?, avg_r=?, equity=?, peak_equity=?, max_drawdown=?, updated_utc=?
+           WHERE strategy=?""",
         (agg["n"], agg["wins"], agg["losses"],
          (agg["wins"] / agg["n"]) if agg["n"] else 0.0,
          agg["total_r"], agg["avg_r"],
          new_equity, peak, dd,
-         datetime.now(timezone.utc).isoformat()),
+         datetime.now(timezone.utc).isoformat(),
+         strategy),
     )
     conn.commit()
-    log.info(
-        "Closed %s %s: exit=%.4f pnl=%.2f (%.2fR) → equity=%.2f",
-        trade["direction"], outcome, exit_px, pnl_cash, pnl_r, new_equity,
-    )
+    log.info("Closed [%s] %s %s: exit=%.4f pnl=%.2f (%.2fR) → equity=%.2f",
+             strategy, trade["direction"], outcome, exit_px, pnl_cash, pnl_r, new_equity)
 
 
 def _resolve_open_trades(conn: sqlite3.Connection) -> int:
-    """Try to close every currently-open trade. Returns count closed."""
     open_trades = conn.execute(
         "SELECT * FROM trades WHERE outcome IS NULL ORDER BY id ASC"
     ).fetchall()
@@ -263,9 +270,7 @@ def _resolve_open_trades(conn: sqlite3.Connection) -> int:
 def run_once() -> None:
     conn = _db()
     try:
-        # Phase 1: claim any new signal (at most one per pass)
         _claim_pending_signal(conn)
-        # Phase 2: try to resolve every open trade
         _resolve_open_trades(conn)
     finally:
         conn.close()
